@@ -6,6 +6,8 @@ A Pomodoro timer that gives you one short exercise for every break, times it, an
 
 PomoGrit is a fork of [Pomotroid](https://github.com/Splode/pomotroid) by Christopher Murphy. The timer, themes, tray icon, statistics and most settings come from there.
 
+Concept and design decisions by Jan Dempewolf; code written with Claude Opus 5.6 in [Claude Code](https://claude.com/claude-code).
+
 ## How it works
 
 1. Focus for 25 minutes. When the bell rings, the 5-minute break begins and the next exercise is highlighted.
