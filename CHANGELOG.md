@@ -1,4 +1,4 @@
-## [v0.1.0] - 2026-12-25
+## [v1.0.0] - 2026-12-25
 
 First version of PomoGrit, forked from Pomotroid v1.7.1.
 
