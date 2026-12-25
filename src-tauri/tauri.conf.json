@@ -47,7 +47,7 @@
     "longDescription": "PomoGrit is a Pomodoro timer that gives you one short exercise per break, times it, and keeps a permanent workout record. Based on Pomotroid.",
     "linux": {
       "deb": {
-        "depends": []
+        "depends": ["libasound2t64 | libasound2"]
       },
       "appimage": {
         "bundleMediaFramework": true

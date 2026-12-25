@@ -8,6 +8,13 @@ PomoGrit is a fork of [Pomotroid](https://github.com/Splode/pomotroid) by Christ
 
 Concept and design decisions by Jan Dempewolf; code written with Claude Opus 5.6 in [Claude Code](https://claude.com/claude-code).
 
+## Install
+
+Download the file for your system from the [latest release](https://github.com/jan-dempewolf/pomogrit/releases/latest):
+
+- **Windows 10/11 (64-bit):** run `PomoGrit_<version>_x64-setup.exe`. It is not signed, so Windows may show a warning: click "More info", then "Run anyway".
+- **Ubuntu 22.04 or newer (64-bit Intel/AMD):** run `sudo apt install ./PomoGrit_<version>_amd64.deb` in the download folder.
+
 ## How it works
 
 1. Focus for 25 minutes. When the bell rings, the 5-minute break begins and the next exercise is highlighted.
@@ -67,7 +74,7 @@ npm run tauri dev      # run in development mode
 npm run tauri build    # build the installer
 ```
 
-The Windows installer is created in `src-tauri/target/release/bundle/`. It is not signed, so Windows may show a warning on first launch. PomoGrit is developed and tested on Windows; the macOS and Linux code inherited from Pomotroid is untested here.
+The Windows installer is created in `src-tauri/target/release/bundle/`. It is not signed, so Windows may show a warning on first launch. PomoGrit is developed and tested on Windows. The Ubuntu package has had a basic test on Ubuntu 22.04 and 24.04; macOS is untested.
 
 ## License
 
