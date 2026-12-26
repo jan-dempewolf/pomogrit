@@ -11,23 +11,18 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub const DB_FILE_NAME: &str = "pomogrit-exercises.db";
 
 /// Upper bound for a hand-edited duration (just under 24 hours).
 const MAX_BOUT_SECS: u32 = 86_399;
 const MAX_NAME_CHARS: usize = 60;
+const MAX_WEIGHT_KG: f64 = 999.0;
+const HISTORY_WEEKS: u32 = 12;
 
-pub const DEFAULT_EXERCISES: &[&str] = &[
-    "Jumping jacks",
-    "Split squats",
-    "Shoulder press",
-    "Bicep curls",
-    "Goblet squats",
-    "Sit-ups",
-    "Side plank",
-];
+/// Placeholders for a new file; users enter their own exercises in Settings.
+pub const DEFAULT_EXERCISES: &[&str] = &["Exercise One", "Exercise Two", "Exercise Three"];
 
 const SCHEMA_VERSION: i64 = 1;
 
@@ -36,14 +31,16 @@ const SCHEMA: &str = "
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
         name     TEXT NOT NULL,
         position INTEGER NOT NULL,
-        archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1))
+        archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0, 1)),
+        weight_kg REAL
     );
     CREATE TABLE exercise_log (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         exercise_id   INTEGER NOT NULL REFERENCES exercises(id),
         exercise_name TEXT NOT NULL,
         started_at    INTEGER NOT NULL,
-        duration_secs INTEGER NOT NULL CHECK(duration_secs > 0)
+        duration_secs INTEGER NOT NULL CHECK(duration_secs > 0),
+        weight_kg     REAL
     );
     CREATE INDEX idx_exercise_log_started_at ON exercise_log(started_at);
     CREATE TABLE state (
@@ -52,10 +49,12 @@ const SCHEMA: &str = "
     );
 ";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Exercise {
     pub id: i64,
     pub name: String,
+    /// Weight currently used, if any.
+    pub weight_kg: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,6 +63,8 @@ pub struct WeekRow {
     pub name: String,
     /// True when the exercise was deleted but still has bouts in this week.
     pub archived: bool,
+    /// Current week: the weight in use. Other weeks: the last one logged there.
+    pub weight_kg: Option<f64>,
     /// Number of bouts per day, Monday first.
     pub counts: Vec<u32>,
 }
@@ -83,6 +84,7 @@ pub struct Bout {
     /// Local start time ("HH:MM").
     pub time: String,
     pub duration_secs: u32,
+    pub weight_kg: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,6 +93,46 @@ pub struct ExerciseTotal {
     pub name: String,
     pub count: u32,
     pub total_secs: i64,
+}
+
+/// One row of the history list.
+#[derive(Debug, Serialize)]
+pub struct LogEntry {
+    pub id: i64,
+    pub exercise_id: i64,
+    pub name: String,
+    /// Local start date ("YYYY-MM-DD") and time ("HH:MM").
+    pub date: String,
+    pub time: String,
+    pub duration_secs: u32,
+    /// Weight used at the time, which may differ from the current one.
+    pub weight_kg: Option<f64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct History {
+    /// Number of matching entries, which may exceed `entries.len()`.
+    pub total: u32,
+    pub entries: Vec<LogEntry>,
+    /// The most recent weeks, oldest first, including weeks without exercise.
+    pub weeks: Vec<WeekTotal>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct WeekTotal {
+    pub monday: String,
+    pub count: u32,
+    pub total_secs: i64,
+}
+
+/// New values for a log entry, as entered by hand.
+#[derive(Debug, Deserialize)]
+pub struct EntryInput {
+    pub exercise_id: i64,
+    pub date: String,
+    pub time: String,
+    pub duration_secs: u32,
+    pub weight_kg: Option<f64>,
 }
 
 fn err(e: rusqlite::Error) -> String {
@@ -111,7 +153,7 @@ pub fn create(path: &Path) -> Result<Connection, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let conn = Connection::open(path).map_err(err)?;
-    if let Err(e) = init(&conn) {
+    if let Err(e) = init(&conn, DEFAULT_EXERCISES) {
         drop(conn);
         // Nothing of value can be in a file that failed to initialise.
         let _ = std::fs::remove_file(path);
@@ -148,15 +190,33 @@ pub fn open_existing(path: &Path) -> Result<Connection, String> {
         ));
     }
     conn.execute_batch("PRAGMA foreign_keys=ON;").map_err(err)?;
+    add_weight_columns(&conn).map_err(err)?;
     Ok(conn)
 }
 
-/// Create the schema and seed the default exercises.
-pub fn init(conn: &Connection) -> rusqlite::Result<()> {
+/// Files from PomoGrit 1.0 have no weights. `user_version` stays the same on
+/// purpose: 1.0 ignores the extra columns, so it can still use the file.
+fn add_weight_columns(conn: &Connection) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    for table in ["exercises", "exercise_log"] {
+        let exists: bool = tx.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = 'weight_kg'",
+            [table],
+            |r| r.get(0),
+        )?;
+        if !exists {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN weight_kg REAL;"))?;
+        }
+    }
+    tx.commit()
+}
+
+/// Create the schema and seed the given exercises.
+fn init(conn: &Connection, names: &[&str]) -> rusqlite::Result<()> {
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch(SCHEMA)?;
-    for (i, name) in DEFAULT_EXERCISES.iter().enumerate() {
+    for (i, name) in names.iter().enumerate() {
         tx.execute(
             "INSERT INTO exercises (name, position) VALUES (?1, ?2)",
             params![name, i as i64 + 1],
@@ -202,10 +262,10 @@ pub fn copy_verified(source: &Connection, from: &Path, to: &Path) -> Result<Conn
 /// Active exercises in sequence order.
 pub fn list(conn: &Connection) -> Result<Vec<Exercise>, String> {
     let mut stmt = conn
-        .prepare("SELECT id, name FROM exercises WHERE archived = 0 ORDER BY position, id")
+        .prepare("SELECT id, name, weight_kg FROM exercises WHERE archived = 0 ORDER BY position, id")
         .map_err(err)?;
     let rows = stmt
-        .query_map([], |r| Ok(Exercise { id: r.get(0)?, name: r.get(1)? }))
+        .query_map([], |r| Ok(Exercise { id: r.get(0)?, name: r.get(1)?, weight_kg: r.get(2)? }))
         .map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
 }
@@ -236,10 +296,10 @@ pub fn add(conn: &Connection, name: &str) -> Result<(), String> {
     let lower = name.to_lowercase();
     let archived: Vec<Exercise> = {
         let mut stmt = conn
-            .prepare("SELECT id, name FROM exercises WHERE archived = 1 ORDER BY id DESC")
+            .prepare("SELECT id, name, weight_kg FROM exercises WHERE archived = 1 ORDER BY id DESC")
             .map_err(err)?;
         let rows = stmt
-            .query_map([], |r| Ok(Exercise { id: r.get(0)?, name: r.get(1)? }))
+            .query_map([], |r| Ok(Exercise { id: r.get(0)?, name: r.get(1)?, weight_kg: r.get(2)? }))
             .map_err(err)?;
         rows.collect::<Result<_, _>>().map_err(err)?
     };
@@ -268,6 +328,25 @@ pub fn rename(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
     let name = check_name(conn, name, Some(id))?;
     conn.execute("UPDATE exercises SET name = ?1 WHERE id = ?2", params![name, id])
         .map_err(err)?;
+    Ok(())
+}
+
+/// Validate a weight. Zero means the same as no weight.
+fn check_weight(weight_kg: Option<f64>) -> Result<Option<f64>, String> {
+    match weight_kg {
+        Some(w) if !(0.0..=MAX_WEIGHT_KG).contains(&w) => Err("invalid_weight".to_string()),
+        Some(w) => Ok(Some((w * 100.0).round() / 100.0).filter(|w| *w > 0.0)),
+        None => Ok(None),
+    }
+}
+
+/// Set the weight for future bouts. Logged bouts keep theirs.
+pub fn set_weight(conn: &Connection, id: i64, weight_kg: Option<f64>) -> Result<(), String> {
+    conn.execute(
+        "UPDATE exercises SET weight_kg = ?1 WHERE id = ?2",
+        params![check_weight(weight_kg)?, id],
+    )
+    .map_err(err)?;
     Ok(())
 }
 
@@ -388,9 +467,10 @@ pub fn log_bout(
 ) -> Result<(), String> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     tx.execute(
-        "INSERT INTO exercise_log (exercise_id, exercise_name, started_at, duration_secs)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![exercise.id, exercise.name, started_at, duration_secs.max(1)],
+        // Name and weight as they are now, in case they were changed meanwhile.
+        "INSERT INTO exercise_log (exercise_id, exercise_name, started_at, duration_secs, weight_kg)
+         SELECT id, name, ?2, ?3, weight_kg FROM exercises WHERE id = ?1",
+        params![exercise.id, started_at, duration_secs.max(1)],
     )
     .map_err(err)?;
     // A bout that ran past midnight into Monday belongs to the old week; the
@@ -416,6 +496,128 @@ pub fn update_bout(conn: &Connection, id: i64, duration_secs: u32) -> Result<(),
 pub fn delete_bout(conn: &Connection, id: i64) -> Result<(), String> {
     conn.execute("DELETE FROM exercise_log WHERE id = ?1", [id])
         .map_err(err)?;
+    Ok(())
+}
+
+/// The newest `limit` entries and weekly totals, optionally for one exercise.
+pub fn history(
+    conn: &Connection,
+    exercise_id: Option<i64>,
+    limit: u32,
+    now: i64,
+) -> Result<History, String> {
+    let total = conn
+        .query_row(
+            "SELECT COUNT(*) FROM exercise_log WHERE ?1 IS NULL OR exercise_id = ?1",
+            [exercise_id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.id, l.exercise_id, e.name,
+                    date(l.started_at, 'unixepoch', 'localtime'),
+                    strftime('%H:%M', l.started_at, 'unixepoch', 'localtime'),
+                    l.duration_secs, l.weight_kg
+             FROM exercise_log l JOIN exercises e ON e.id = l.exercise_id
+             WHERE ?1 IS NULL OR l.exercise_id = ?1
+             ORDER BY l.started_at DESC, l.id DESC LIMIT ?2",
+        )
+        .map_err(err)?;
+    let entries = stmt
+        .query_map(params![exercise_id, limit], |r| {
+            Ok(LogEntry {
+                id: r.get(0)?,
+                exercise_id: r.get(1)?,
+                name: r.get(2)?,
+                date: r.get(3)?,
+                time: r.get(4)?,
+                duration_secs: r.get(5)?,
+                weight_kg: r.get(6)?,
+            })
+        })
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE w(i, monday) AS (
+                 SELECT ?3 - 1, date(?2, 'unixepoch', 'localtime', 'weekday 0', '-6 days')
+                 UNION ALL SELECT i - 1, date(monday, '-7 days') FROM w WHERE i > 0
+             )
+             SELECT w.monday, COUNT(l.id), COALESCE(SUM(l.duration_secs), 0)
+             FROM w LEFT JOIN exercise_log l
+               ON date(l.started_at, 'unixepoch', 'localtime')
+                  BETWEEN w.monday AND date(w.monday, '+6 days')
+              AND (?1 IS NULL OR l.exercise_id = ?1)
+             GROUP BY w.monday ORDER BY w.monday",
+        )
+        .map_err(err)?;
+    let weeks = stmt
+        .query_map(params![exercise_id, now, HISTORY_WEEKS], |r| {
+            Ok(WeekTotal { monday: r.get(0)?, count: r.get(1)?, total_secs: r.get(2)? })
+        })
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    Ok(History { total, entries, weeks })
+}
+
+/// Change entry `id`, or add a new one if `None`. Never moves the sequence.
+pub fn save_entry(
+    conn: &Connection,
+    id: Option<i64>,
+    input: &EntryInput,
+    now: i64,
+) -> Result<(), String> {
+    if !(1..=MAX_BOUT_SECS).contains(&input.duration_secs) {
+        return Err("invalid_duration".to_string());
+    }
+    let weight_kg = check_weight(input.weight_kg)?;
+    let name: String = conn
+        .query_row("SELECT name FROM exercises WHERE id = ?1", [input.exercise_id], |r| r.get(0))
+        .map_err(err)?;
+    let local = format!("{} {}", input.date, input.time);
+    // Keep the exact second (and side of a clock change) if the time is unchanged.
+    let unchanged: Option<i64> = conn
+        .query_row(
+            "SELECT started_at FROM exercise_log WHERE id = ?1
+             AND strftime('%Y-%m-%d %H:%M', started_at, 'unixepoch', 'localtime') = ?2",
+            params![id, local],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    let started_at = match unchanged {
+        Some(t) => t,
+        None => conn
+            .query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [&local], |r| {
+                r.get::<_, Option<i64>>(0)
+            })
+            .map_err(err)?
+            .ok_or("invalid_time")?,
+    };
+    if started_at > now {
+        return Err("future_time".to_string());
+    }
+    let changed = match id {
+        Some(id) => conn.execute(
+            "UPDATE exercise_log SET exercise_id = ?1, exercise_name = ?2,
+             started_at = ?3, duration_secs = ?4, weight_kg = ?5 WHERE id = ?6",
+            params![input.exercise_id, name, started_at, input.duration_secs, weight_kg, id],
+        ),
+        None => conn.execute(
+            "INSERT INTO exercise_log
+             (exercise_id, exercise_name, started_at, duration_secs, weight_kg)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![input.exercise_id, name, started_at, input.duration_secs, weight_kg],
+        ),
+    }
+    .map_err(err)?;
+    if changed == 0 {
+        return Err("this entry no longer exists".to_string());
+    }
     Ok(())
 }
 
@@ -462,33 +664,55 @@ pub fn week(conn: &Connection, date: Option<&str>, now: i64) -> Result<ExerciseW
         }
     }
 
+    // SQLite takes weight_kg from the row that has the maximum.
     let mut stmt = conn
-        .prepare("SELECT id, name, archived FROM exercises ORDER BY archived, position, id")
+        .prepare(
+            "SELECT exercise_id, weight_kg, MAX(started_at) FROM exercise_log
+             WHERE date(started_at, 'unixepoch', 'localtime') BETWEEN ?1 AND ?2
+             GROUP BY exercise_id",
+        )
         .map_err(err)?;
-    let all: Vec<(i64, String, bool)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+    let logged: HashMap<i64, Option<f64>> = stmt
+        .query_map(params![days[0], days[6]], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+
+    let is_current = monday == this_monday;
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, name, archived, weight_kg FROM exercises ORDER BY archived, position, id",
+        )
+        .map_err(err)?;
+    let all: Vec<(i64, String, bool, Option<f64>)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(err)?
         .collect::<Result<_, _>>()
         .map_err(err)?;
     let rows = all
         .into_iter()
-        .filter(|(id, _, archived)| !archived || counts.contains_key(id))
-        .map(|(exercise_id, name, archived)| WeekRow {
+        .filter(|(id, _, archived, _)| !archived || counts.contains_key(id))
+        .map(|(exercise_id, name, archived, weight_kg)| WeekRow {
             exercise_id,
             name,
             archived,
+            weight_kg: if is_current && !archived {
+                weight_kg
+            } else {
+                logged.get(&exercise_id).copied().flatten()
+            },
             counts: counts.get(&exercise_id).cloned().unwrap_or_else(|| vec![0; 7]),
         })
         .collect();
 
-    Ok(ExerciseWeek { is_current: monday == this_monday, days, today, rows })
+    Ok(ExerciseWeek { is_current, days, today, rows })
 }
 
 /// Individual bouts of one exercise on one local date.
 pub fn bouts(conn: &Connection, exercise_id: i64, date: &str) -> Result<Vec<Bout>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, strftime('%H:%M', started_at, 'unixepoch', 'localtime'), duration_secs
+            "SELECT id, strftime('%H:%M', started_at, 'unixepoch', 'localtime'), duration_secs, weight_kg
              FROM exercise_log
              WHERE exercise_id = ?1 AND date(started_at, 'unixepoch', 'localtime') = ?2
              ORDER BY started_at, id",
@@ -496,7 +720,12 @@ pub fn bouts(conn: &Connection, exercise_id: i64, date: &str) -> Result<Vec<Bout
         .map_err(err)?;
     let rows = stmt
         .query_map(params![exercise_id, date], |r| {
-            Ok(Bout { id: r.get(0)?, time: r.get(1)?, duration_secs: r.get(2)? })
+            Ok(Bout {
+                id: r.get(0)?,
+                time: r.get(1)?,
+                duration_secs: r.get(2)?,
+                weight_kg: r.get(3)?,
+            })
         })
         .map_err(err)?;
     rows.collect::<Result<_, _>>().map_err(err)
@@ -532,9 +761,11 @@ pub fn totals(conn: &Connection) -> Result<Vec<ExerciseTotal>, String> {
 mod tests {
     use super::*;
 
+    const SEVEN: &[&str] = &["One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+
     fn setup() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        init(&conn).unwrap();
+        init(&conn, SEVEN).unwrap();
         conn
     }
 
@@ -550,13 +781,145 @@ mod tests {
         ex.name
     }
 
+    fn input(exercise_id: i64, date: &str, time: &str, duration_secs: u32) -> EntryInput {
+        EntryInput {
+            exercise_id,
+            date: date.into(),
+            time: time.into(),
+            duration_secs,
+            weight_kg: None,
+        }
+    }
+
+    #[test]
+    fn weight_is_logged_with_each_bout_and_kept_when_it_changes() {
+        let conn = setup();
+        let now = at(&conn, "2026-12-23 10:00:00");
+        set_weight(&conn, 1, Some(12.5)).unwrap();
+        do_current(&conn, now, 60);
+        set_weight(&conn, 1, Some(16.0)).unwrap();
+        assert_eq!(list(&conn).unwrap()[0].weight_kg, Some(16.0));
+        assert_eq!(bouts(&conn, 1, "2026-12-23").unwrap()[0].weight_kg, Some(12.5));
+        do_current(&conn, now + 100, 60);
+
+        let h = history(&conn, None, 10, now + 200).unwrap();
+        assert_eq!((h.entries[0].weight_kg, h.entries[1].weight_kg), (None, Some(12.5)));
+        let heavier = EntryInput { weight_kg: Some(20.0), ..input(1, "2026-12-23", "10:00", 60) };
+        save_entry(&conn, Some(h.entries[1].id), &heavier, now + 200).unwrap();
+        assert_eq!(history(&conn, Some(1), 10, now).unwrap().entries[0].weight_kg, Some(20.0));
+        assert_eq!(list(&conn).unwrap()[0].weight_kg, Some(16.0));
+
+        // This week shows the weight in use; a past week the last one logged.
+        assert_eq!(week(&conn, None, now + 200).unwrap().rows[0].weight_kg, Some(16.0));
+        let next_week = now + 7 * 86_400;
+        let past = week(&conn, Some("2026-12-23"), next_week).unwrap();
+        assert_eq!((past.rows[0].weight_kg, past.rows[1].weight_kg), (Some(20.0), None));
+
+        set_weight(&conn, 1, Some(0.0)).unwrap();
+        assert_eq!(list(&conn).unwrap()[0].weight_kg, None);
+        for bad in [-1.0, 1000.0, f64::NAN] {
+            assert_eq!(set_weight(&conn, 1, Some(bad)).unwrap_err(), "invalid_weight");
+        }
+    }
+
+    #[test]
+    fn files_from_version_1_0_gain_weights_and_keep_their_data() {
+        let dir = std::env::temp_dir().join(format!("pomogrit-v1-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(DB_FILE_NAME);
+        let old = create(&path).unwrap();
+        let names: Vec<String> = list(&old).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, DEFAULT_EXERCISES);
+        do_current(&old, at(&old, "2026-12-23 10:00:00"), 98);
+        old.execute_batch(
+            "ALTER TABLE exercises DROP COLUMN weight_kg;
+             ALTER TABLE exercise_log DROP COLUMN weight_kg;",
+        )
+        .unwrap();
+        drop(old);
+
+        for _ in 0..2 {
+            let conn = open_existing(&path).unwrap();
+            let b = &bouts(&conn, 1, "2026-12-23").unwrap()[0];
+            assert_eq!((b.duration_secs, b.weight_kg), (98, None));
+            set_weight(&conn, 1, Some(8.0)).unwrap();
+            // Statements of version 1.0 still work.
+            conn.execute(
+                "INSERT INTO exercise_log (exercise_id, exercise_name, started_at, duration_secs)
+                 VALUES (2, 'Exercise Two', 0, 5)",
+                [],
+            )
+            .unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn entries_can_be_added_and_edited_without_moving_the_sequence() {
+        let conn = setup();
+        let now = at(&conn, "2026-12-23 18:00:00");
+        do_current(&conn, at(&conn, "2026-12-23 10:15:42"), 60);
+        save_entry(&conn, None, &input(3, "2026-12-14", "09:30", 75), now).unwrap();
+
+        let h = history(&conn, None, 100, now).unwrap();
+        assert_eq!(h.total, 2);
+        let e = &h.entries[0];
+        assert_eq!((e.name.as_str(), e.date.as_str(), e.time.as_str()), ("One", "2026-12-23", "10:15"));
+        assert_eq!((h.entries[1].name.as_str(), h.entries[1].duration_secs), ("Three", 75));
+
+        // Same minute: the original second survives.
+        save_entry(&conn, Some(e.id), &input(2, "2026-12-23", "10:15", 98), now).unwrap();
+        let row: (i64, String, i64, u32) = conn
+            .query_row(
+                "SELECT exercise_id, exercise_name, started_at, duration_secs FROM exercise_log WHERE id = ?1",
+                [e.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (2, "Two".into(), at(&conn, "2026-12-23 10:15:42"), 98));
+
+        save_entry(&conn, Some(e.id), &input(2, "2026-12-22", "08:05", 98), now).unwrap();
+        let h = history(&conn, Some(2), 100, now).unwrap();
+        assert_eq!((h.total, h.entries[0].date.as_str(), h.entries[0].time.as_str()), (1, "2026-12-22", "08:05"));
+        assert_eq!(current(&conn, now).unwrap().name, "Two");
+    }
+
+    #[test]
+    fn invalid_entries_are_refused() {
+        let conn = setup();
+        let now = at(&conn, "2026-12-23 18:00:00");
+        let save = |id, i: EntryInput| save_entry(&conn, id, &i, now).unwrap_err();
+        assert_eq!(save(None, input(1, "2026-12-23", "18:01", 60)), "future_time");
+        assert_eq!(save(None, input(1, "", "", 60)), "invalid_time");
+        assert_eq!(save(None, input(1, "2026-12-23", "25:00", 60)), "invalid_time");
+        assert_eq!(save(None, input(1, "2026-12-23", "10:00", 0)), "invalid_duration");
+        assert!(!save(None, input(99, "2026-12-23", "10:00", 60)).is_empty());
+        assert!(save(Some(5), input(1, "2026-12-23", "10:00", 60)).contains("no longer"));
+        assert_eq!(history(&conn, None, 100, now).unwrap().total, 0);
+    }
+
+    #[test]
+    fn history_limits_rows_and_sums_twelve_weeks() {
+        let conn = setup();
+        let now = at(&conn, "2026-12-23 18:00:00");
+        for (id, date) in [(1, "2026-12-21"), (1, "2026-12-20"), (2, "2026-12-14"), (1, "2026-10-05"), (1, "2026-10-04")] {
+            save_entry(&conn, None, &input(id, date, "00:00", 60), now).unwrap();
+        }
+        let h = history(&conn, None, 2, now).unwrap();
+        assert_eq!((h.total, h.entries.len(), h.weeks.len()), (5, 2, 12));
+        assert_eq!((h.weeks[0].monday.as_str(), h.weeks[0].count), ("2026-10-05", 1));
+        assert_eq!((h.weeks[10].count, h.weeks[10].total_secs), (2, 120));
+        assert_eq!((h.weeks[11].monday.as_str(), h.weeks[11].count), ("2026-12-21", 1));
+        assert_eq!(history(&conn, Some(1), 100, now).unwrap().weeks[10].count, 1);
+    }
+
     #[test]
     fn sequence_runs_in_order_and_wraps() {
         let conn = setup();
         let now = at(&conn, "2026-12-22 10:00:00");
         let done: Vec<String> = (0..8).map(|i| do_current(&conn, now + i * 1800, 60)).collect();
-        assert_eq!(&done[..7], DEFAULT_EXERCISES);
-        assert_eq!(done[7], "Jumping jacks");
+        assert_eq!(&done[..7], SEVEN);
+        assert_eq!(done[7], "One");
     }
 
     #[test]
@@ -564,12 +927,12 @@ mod tests {
         let conn = setup();
         do_current(&conn, at(&conn, "2026-12-24 10:00:00"), 60);
         // Friday and Sunday continue; Monday starts over.
-        assert_eq!(current(&conn, at(&conn, "2026-12-25 10:00:00")).unwrap().name, "Split squats");
-        assert_eq!(current(&conn, at(&conn, "2026-12-27 23:59:59")).unwrap().name, "Split squats");
+        assert_eq!(current(&conn, at(&conn, "2026-12-25 10:00:00")).unwrap().name, "Two");
+        assert_eq!(current(&conn, at(&conn, "2026-12-27 23:59:59")).unwrap().name, "Two");
         let monday = at(&conn, "2026-12-28 00:00:00");
-        assert_eq!(current(&conn, monday).unwrap().name, "Jumping jacks");
+        assert_eq!(current(&conn, monday).unwrap().name, "One");
         do_current(&conn, monday, 60);
-        assert_eq!(current(&conn, monday + 90).unwrap().name, "Split squats");
+        assert_eq!(current(&conn, monday + 90).unwrap().name, "Two");
     }
 
     #[test]
@@ -578,7 +941,7 @@ mod tests {
         let mut ids: Vec<i64> = list(&conn).unwrap().iter().map(|e| e.id).collect();
         ids.reverse();
         reorder(&conn, &ids).unwrap();
-        assert_eq!(current(&conn, at(&conn, "2026-12-28 09:00:00")).unwrap().name, "Side plank");
+        assert_eq!(current(&conn, at(&conn, "2026-12-28 09:00:00")).unwrap().name, "Seven");
     }
 
     #[test]
@@ -587,7 +950,7 @@ mod tests {
         let start = at(&conn, "2026-12-27 23:59:30");
         let ex = current(&conn, start).unwrap();
         log_bout(&conn, &ex, start, 90, start + 90).unwrap();
-        assert_eq!(current(&conn, start + 90).unwrap().name, "Jumping jacks");
+        assert_eq!(current(&conn, start + 90).unwrap().name, "One");
         // Counted on Sunday of the old week.
         let w = week(&conn, Some("2026-12-27"), start + 90).unwrap();
         assert_eq!(w.rows[0].counts, vec![0, 0, 0, 0, 0, 0, 1]);
@@ -662,16 +1025,16 @@ mod tests {
         let now = at(&conn, "2026-12-22 10:00:00");
         do_current(&conn, now, 60);
         let cur = current(&conn, now).unwrap();
-        assert_eq!(cur.name, "Split squats");
+        assert_eq!(cur.name, "Two");
         delete(&conn, cur.id, now).unwrap();
-        assert_eq!(current(&conn, now).unwrap().name, "Shoulder press");
+        assert_eq!(current(&conn, now).unwrap().name, "Three");
     }
 
     #[test]
     fn names_are_validated_and_one_exercise_must_remain() {
         let conn = setup();
         assert_eq!(add(&conn, "   ").unwrap_err(), "empty_name");
-        assert_eq!(add(&conn, "SIT-UPS").unwrap_err(), "duplicate_name");
+        assert_eq!(add(&conn, "SIX").unwrap_err(), "duplicate_name");
         assert_eq!(add(&conn, &"x".repeat(61)).unwrap_err(), "name_too_long");
         let ids: Vec<i64> = list(&conn).unwrap().iter().map(|e| e.id).collect();
         for id in &ids[1..] {

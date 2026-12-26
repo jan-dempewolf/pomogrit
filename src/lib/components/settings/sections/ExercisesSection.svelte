@@ -9,13 +9,14 @@
     exerciseOpenDir,
     exerciseRename,
     exerciseReorder,
+    exerciseSetWeight,
     onExerciseChanged,
     openFolderPicker,
     setSetting,
   } from '$lib/ipc';
   import { settings } from '$lib/stores/settings';
   import type { Exercise, ExerciseState } from '$lib/types';
-  import { exerciseError } from '$lib/utils/exercise';
+  import { exerciseError, parseWeight, weightText } from '$lib/utils/exercise';
   import SettingsToggle from '$lib/components/settings/SettingsToggle.svelte';
   import * as m from '$paraglide/messages.js';
 
@@ -68,6 +69,15 @@
       return;
     }
     if (!(await change(() => exerciseRename(ex.id, input.value)))) input.value = ex.name;
+  }
+
+  async function setWeight(ex: Exercise, input: HTMLInputElement) {
+    listError = '';
+    if (input.value.trim() === weightText(ex.weight_kg)) return;
+    const kg = parseWeight(input.value);
+    if (kg === undefined) listError = m.exercise_err_weight();
+    else if (await change(() => exerciseSetWeight(ex.id, kg))) return;
+    input.value = weightText(ex.weight_kg);
   }
 
   function move(index: number, by: number) {
@@ -130,6 +140,22 @@
               if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
             }}
           />
+          <label class="weight">
+            <input
+              value={weightText(ex.weight_kg)}
+              inputmode="decimal"
+              maxlength="6"
+              placeholder="–"
+              title={m.exercise_weight()}
+              aria-label={`${ex.name}: ${m.exercise_weight()}`}
+              onblur={(e) => setWeight(ex, e.currentTarget)}
+              onkeydown={(e) => {
+                if (e.key === 'Escape') e.currentTarget.value = weightText(ex.weight_kg);
+                if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur();
+              }}
+            />
+            kg
+          </label>
           <button
             class="icon"
             disabled={i === 0}
@@ -270,7 +296,23 @@
     outline: none;
   }
 
+  .weight {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 8px;
+    font-size: 0.8rem;
+    color: var(--color-foreground-darker, var(--color-foreground));
+  }
+
+  .weight input {
+    width: 58px;
+    flex: none;
+    text-align: right;
+  }
+
   input:hover,
+  .weight input,
   .add input {
     border-color: color-mix(in oklch, var(--color-foreground) 18%, transparent);
   }

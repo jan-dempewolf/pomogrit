@@ -1,6 +1,6 @@
 [package]
 name = "pomogrit"
-version = "1.0.0"
+version = "1.1.0"
 description = "Pomodoro timer with an exercise for every break"
 authors = ["PomoGrit contributors", "Christopher Murphy (Pomotroid)"]
 edition = "2021"

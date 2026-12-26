@@ -88,6 +88,7 @@ The timer runs in a background thread. `TimerController` (`src-tauri/src/timer/m
 - The exercise file (`pomogrit-exercises.db`) is separate from the settings DB (`pomogrit.db`). Its folder is the settings key `exercise_dir`, which `settings::reset` preserves.
 - The timer listener calls `mark_due()` when a break begins. `ExerciseManager::stop` logs the bout and says whether to call `TimerController::restart_focus()`; the rule is in `restarts_focus()`.
 - Weeks start on Monday in local time. `store::current` returns the first exercise whenever the stored week is not the current one.
+- `weight_kg` was added in 1.1 without raising `user_version`, so that 1.0 can still open the file; `open_existing` adds the columns if missing. Only make additive, nullable changes this way.
 - Exercises are archived, never deleted, so the log stays complete.
 - A missing file is only created in the default folder. In a custom folder it is reported as an error (unplugged drive).
 - Lock order: exercise manager, then settings DB. Never the other way round.

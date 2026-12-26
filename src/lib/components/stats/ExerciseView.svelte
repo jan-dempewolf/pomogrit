@@ -15,6 +15,7 @@
     exerciseError,
     formatClock,
     formatDuration,
+    formatWeight,
     parseClock,
     parseDay,
   } from '$lib/utils/exercise';
@@ -168,7 +169,11 @@
                 >{m.exercise_cancel()}</button
               >
             {:else}
-              <span class="grow">{formatDuration(bout.duration_secs)}</span>
+              <span class="grow"
+                >{[formatDuration(bout.duration_secs), formatWeight(bout.weight_kg)]
+                  .filter(Boolean)
+                  .join(' · ')}</span
+              >
               <button
                 class="text"
                 onclick={() => {

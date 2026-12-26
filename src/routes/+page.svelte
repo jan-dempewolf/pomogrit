@@ -1,6 +1,7 @@
 <script lang="ts">
   import '../app.css';
   import { onMount } from 'svelte';
+  import ResizeHandles from '$lib/components/ResizeHandles.svelte';
   import Titlebar from '$lib/components/Titlebar.svelte';
   import Timer from '$lib/components/Timer.svelte';
   import { getSettings, getThemes, onSettingsChanged, onThemesChanged } from '$lib/ipc';
@@ -8,7 +9,6 @@
   import { settings } from '$lib/stores/settings';
   import { applyTheme } from '$lib/stores/theme';
   import { resolveThemeName } from '$lib/utils/theme';
-  import { isMac } from '$lib/utils/platform';
   import { setLocale } from '$lib/locale.svelte.js';
   import { LogicalSize } from '@tauri-apps/api/dpi';
   import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
@@ -96,11 +96,6 @@
     window.addEventListener('resize', update);
     return () => window.removeEventListener('resize', update);
   });
-
-  async function startResize(direction: string) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    await getCurrentWebviewWindow().startResizeDragging(direction as any);
-  }
 
   onMount(() => {
     const cleanups: UnlistenFn[] = [];
@@ -199,26 +194,7 @@
   });
 </script>
 
-<!-- Resize handles — invisible edge/corner strips for decorations-free windows.
-     Not needed on macOS where native resizing is provided by decorations:true. -->
-{#if !isMac}
-  <!-- N -->
-  <div class="rh rh-n" onmousedown={() => startResize('North')} role="none"></div>
-  <!-- S -->
-  <div class="rh rh-s" onmousedown={() => startResize('South')} role="none"></div>
-  <!-- E -->
-  <div class="rh rh-e" onmousedown={() => startResize('East')} role="none"></div>
-  <!-- W -->
-  <div class="rh rh-w" onmousedown={() => startResize('West')} role="none"></div>
-  <!-- NE -->
-  <div class="rh rh-ne" onmousedown={() => startResize('NorthEast')} role="none"></div>
-  <!-- NW -->
-  <div class="rh rh-nw" onmousedown={() => startResize('NorthWest')} role="none"></div>
-  <!-- SE -->
-  <div class="rh rh-se" onmousedown={() => startResize('SouthEast')} role="none"></div>
-  <!-- SW -->
-  <div class="rh rh-sw" onmousedown={() => startResize('SouthWest')} role="none"></div>
-{/if}
+<ResizeHandles />
 
 <div class="app">
   <Titlebar />
@@ -248,75 +224,5 @@
   main.compact {
     /* Bottom padding provides breathing room below the mini controls. */
     padding-bottom: 8px;
-  }
-
-  /* ---------------------------------------------------------------------------
-     Resize handles — positioned outside/over the window edges so the user can
-     grab them to resize a decoration-free window (needed on Linux/Wayland and
-     GNOME with undecorated windows).
-     --------------------------------------------------------------------------- */
-  :global(.rh) {
-    position: fixed;
-    z-index: 9999;
-  }
-
-  /* Edge handles */
-  :global(.rh-n) {
-    top: 0;
-    left: 6px;
-    right: 6px;
-    height: 5px;
-    cursor: n-resize;
-  }
-  :global(.rh-s) {
-    bottom: 0;
-    left: 6px;
-    right: 6px;
-    height: 5px;
-    cursor: s-resize;
-  }
-  :global(.rh-e) {
-    right: 0;
-    top: 6px;
-    bottom: 6px;
-    width: 5px;
-    cursor: e-resize;
-  }
-  :global(.rh-w) {
-    left: 0;
-    top: 6px;
-    bottom: 6px;
-    width: 5px;
-    cursor: w-resize;
-  }
-
-  /* Corner handles (larger for easier grabbing) */
-  :global(.rh-ne) {
-    top: 0;
-    right: 0;
-    width: 10px;
-    height: 10px;
-    cursor: ne-resize;
-  }
-  :global(.rh-nw) {
-    top: 0;
-    left: 0;
-    width: 10px;
-    height: 10px;
-    cursor: nw-resize;
-  }
-  :global(.rh-se) {
-    bottom: 0;
-    right: 0;
-    width: 10px;
-    height: 10px;
-    cursor: se-resize;
-  }
-  :global(.rh-sw) {
-    bottom: 0;
-    left: 0;
-    width: 10px;
-    height: 10px;
-    cursor: sw-resize;
   }
 </style>

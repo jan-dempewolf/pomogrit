@@ -4,6 +4,7 @@
   import { setWindowVisibility } from '$lib/ipc';
   import { settings } from '$lib/stores/settings';
   import { isMac } from '$lib/utils/platform';
+  import { initialSize } from '$lib/utils/window';
   import Tooltip from './Tooltip.svelte';
   import * as m from '$paraglide/messages.js';
 
@@ -53,15 +54,16 @@
     new WebviewWindow('settings', {
       url: '/settings',
       title: 'PomoGrit — Settings',
-      width: 720,
-      height: 520,
+      ...initialSize('settings', 720, 760),
+      minWidth: 600,
+      minHeight: 400,
       // On macOS: native decorations + overlay titlebar for rounded corners and
       // traffic light buttons. On other platforms: custom decorations-free window.
       decorations: isMac,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       titleBarStyle: isMac ? ('Overlay' as any) : undefined,
       hiddenTitle: isMac ? true : undefined,
-      resizable: false,
+      resizable: true,
       visible: false,
     });
   }
@@ -76,13 +78,14 @@
     new WebviewWindow('stats', {
       url: '/stats',
       title: 'PomoGrit — Statistics',
-      width: 840,
-      height: 520,
+      ...initialSize('stats', 840, 780),
+      minWidth: 760,
+      minHeight: 420,
       decorations: isMac,
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       titleBarStyle: isMac ? ('Overlay' as any) : undefined,
       hiddenTitle: isMac ? true : undefined,
-      resizable: false,
+      resizable: true,
       visible: false,
     });
   }

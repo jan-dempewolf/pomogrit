@@ -1,3 +1,12 @@
+## [v1.1.0] - 2026-12-26
+
+- New **History** tab in Statistics: all logged exercises in one list, with adding, editing and deleting, a filter per exercise, and a graph of the last 12 weeks
+- Optional weight in kg for each exercise, saved with every logged entry and shown in the weekly table
+- The Statistics and Settings windows can be resized and remember their size
+- New installations start with three placeholder exercises; existing exercises are not changed
+- Larger app icon
+- The Ubuntu package installs the sound library it needs
+
 ## [v1.0.0] - 2026-12-25
 
 First version of PomoGrit, forked from Pomotroid v1.7.1.

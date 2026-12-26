@@ -13,6 +13,8 @@ import type {
   HeatmapStats,
   Exercise,
   ExerciseBout,
+  ExerciseEntryInput,
+  ExerciseHistory,
   ExerciseState,
   ExerciseTotal,
   ExerciseWeek,
@@ -112,6 +114,9 @@ export const exerciseList = () => invoke<Exercise[]>('exercise_list');
 export const exerciseAdd = (name: string) => invoke<void>('exercise_add', { name });
 export const exerciseRename = (id: number, name: string) =>
   invoke<void>('exercise_rename', { id, name });
+/** Set the weight used for an exercise; `null` removes it. */
+export const exerciseSetWeight = (id: number, weightKg: number | null) =>
+  invoke<void>('exercise_set_weight', { id, weightKg });
 export const exerciseDelete = (id: number) => invoke<void>('exercise_delete', { id });
 export const exerciseReorder = (ids: number[]) => invoke<void>('exercise_reorder', { ids });
 
@@ -124,6 +129,13 @@ export const exerciseTotals = () => invoke<ExerciseTotal[]>('exercise_totals');
 export const exerciseUpdateBout = (id: number, durationSecs: number) =>
   invoke<void>('exercise_update_bout', { id, durationSecs });
 export const exerciseDeleteBout = (id: number) => invoke<void>('exercise_delete_bout', { id });
+
+/** Newest entries and weekly totals, for one exercise or (`null`) all of them. */
+export const exerciseHistory = (exerciseId: number | null, limit: number) =>
+  invoke<ExerciseHistory>('exercise_history', { exerciseId, limit });
+/** Change a log entry, or add one if `id` is null. */
+export const exerciseSaveEntry = (id: number | null, entry: ExerciseEntryInput) =>
+  invoke<void>('exercise_save_entry', { id, entry });
 
 /** Move the exercise file (`null` = default folder). Resolves to 'exists', with
  *  nothing changed, if the folder already holds one and `useExisting` is false. */

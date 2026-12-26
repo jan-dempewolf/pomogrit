@@ -9,7 +9,7 @@
     exerciseStop,
   } from '$lib/ipc';
   import { exerciseState } from '$lib/stores/exercise';
-  import { exerciseError, formatClock } from '$lib/utils/exercise';
+  import { exerciseError, formatClock, formatWeight } from '$lib/utils/exercise';
   import * as m from '$paraglide/messages.js';
 
   let { isCompact = false }: { isCompact?: boolean } = $props();
@@ -41,7 +41,9 @@
 {#if ex && isCompact}
   {#if ex.running || (ex.due && !ex.error)}
     <div class="strip" title={actionError || undefined}>
-      <span class="strip-name">{ex.name}</span>
+      <span class="strip-name"
+        >{ex.name}{ex.weight_kg === null ? '' : ` (${formatWeight(ex.weight_kg)})`}</span
+      >
       {#if ex.running}<span class="clock">{formatClock(elapsed)}</span>{/if}
       <button class="btn small" onclick={() => run(ex.running ? exerciseStop : exerciseStart)}>
         {ex.running ? m.exercise_stop() : m.exercise_start()}
@@ -63,6 +65,7 @@
     {:else}
       <div class="row">
         <span class="name" title={ex.name}>{ex.name}</span>
+        {#if ex.weight_kg !== null}<span class="weight">({formatWeight(ex.weight_kg)})</span>{/if}
         <span class="clock">{formatClock(elapsed)}</span>
       </div>
       <div class="row">
@@ -129,6 +132,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .weight {
+    flex-shrink: 0;
+    margin-right: auto;
+    font-size: 0.85rem;
+    color: var(--color-foreground-darker, var(--color-foreground));
   }
 
   .clock {

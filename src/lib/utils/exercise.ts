@@ -34,6 +34,27 @@ export function parseClock(input: string): number | null {
   return secs > 0 && secs < 86400 ? secs : null;
 }
 
+/** "16 kg" in the app language, or "" without a weight. */
+export function formatWeight(kg: number | null): string {
+  if (kg === null) return '';
+  return new Intl.NumberFormat(getLocale(), {
+    style: 'unit',
+    unit: 'kilogram',
+    maximumFractionDigits: 2,
+  }).format(kg);
+}
+
+/** Weight as editable text, with the decimal separator of the app language. */
+export const weightText = (kg: number | null) =>
+  kg === null ? '' : new Intl.NumberFormat(getLocale(), { maximumFractionDigits: 2 }).format(kg);
+
+/** Parse a weight typed with comma or point. Empty = null, invalid = undefined. */
+export function parseWeight(input: string): number | null | undefined {
+  const text = input.trim().replace(',', '.');
+  if (text === '') return null;
+  return /^\d{1,3}(\.\d{1,2})?$/.test(text) ? Number(text) : undefined;
+}
+
 /** Local calendar date for "YYYY-MM-DD" (avoids the UTC shift of `new Date(str)`). */
 export function parseDay(day: string): Date {
   const [y, mo, d] = day.split('-').map(Number);
@@ -58,6 +79,12 @@ export function exerciseError(e: unknown): string {
       return m.exercise_err_last();
     case 'bout_running':
       return m.exercise_err_running();
+    case 'invalid_weight':
+      return m.exercise_err_weight();
+    case 'future_time':
+      return m.exercise_err_future();
+    case 'invalid_time':
+      return m.exercise_err_time();
     default:
       return m.exercise_err_other({ error: String(e) });
   }

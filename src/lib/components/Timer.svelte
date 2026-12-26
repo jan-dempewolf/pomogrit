@@ -20,6 +20,7 @@
   import { timerState } from '$lib/stores/timer';
   import { exerciseState } from '$lib/stores/exercise';
   import { settings } from '$lib/stores/settings';
+  import { formatWeight } from '$lib/utils/exercise';
   import { fade } from 'svelte/transition';
   import TimerDial from './TimerDial.svelte';
   import TimerDisplay from './TimerDisplay.svelte';
@@ -146,7 +147,8 @@
             }
             // The exercise state is updated just before the round changes.
             if (snap.round_type !== 'work' && $exerciseState?.name) {
-              body = `${m.exercise_next()}: ${$exerciseState.name}`;
+              const weight = formatWeight($exerciseState.weight_kg);
+              body = `${m.exercise_next()}: ${$exerciseState.name}${weight && ` (${weight})`}`;
             }
             notificationShow(title, body).catch(() => {});
           }

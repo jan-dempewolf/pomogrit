@@ -20,6 +20,8 @@
   import SystemSection from '$lib/components/settings/sections/SystemSection.svelte';
   import AboutSection from '$lib/components/settings/sections/AboutSection.svelte';
 
+  import ResizeHandles from '$lib/components/ResizeHandles.svelte';
+  import { rememberSize } from '$lib/utils/window';
   import * as m from '$paraglide/messages.js';
 
   type Section =
@@ -47,6 +49,8 @@
   let localVolume = $state(1.0);
   let preMuteVolume = $state(0.5);
   let isFullscreen = $state(false);
+
+  onMount(() => rememberSize('settings'));
 
   onMount(() => {
     const cleanups: UnlistenFn[] = [];
@@ -140,6 +144,8 @@
     };
   });
 </script>
+
+<ResizeHandles />
 
 <div class="window">
   <SettingsTitlebar />

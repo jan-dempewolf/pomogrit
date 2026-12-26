@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use super::store::{self, Bout, Exercise, ExerciseTotal, ExerciseWeek};
+use super::store::{self, Bout, EntryInput, Exercise, ExerciseTotal, ExerciseWeek, History};
 use super::{DirChange, ExerciseManager, ExerciseState, DIR_SETTING_KEY};
 use crate::db::DbState;
 use crate::settings;
@@ -85,6 +85,17 @@ pub fn exercise_rename(id: i64, name: String, ex: Exercises, app: AppHandle) -> 
     done(&app, ex.with_store(|c, _| store::rename(c, id, &name)))
 }
 
+/// Set or (`None`) remove the weight used for an exercise.
+#[tauri::command]
+pub fn exercise_set_weight(
+    id: i64,
+    weight_kg: Option<f64>,
+    ex: Exercises,
+    app: AppHandle,
+) -> Result<(), String> {
+    done(&app, ex.with_store(|c, _| store::set_weight(c, id, weight_kg)))
+}
+
 #[tauri::command]
 pub fn exercise_delete(id: i64, ex: Exercises, app: AppHandle) -> Result<(), String> {
     done(&app, ex.with_store(|c, now| store::delete(c, id, now)))
@@ -124,6 +135,27 @@ pub fn exercise_update_bout(
 #[tauri::command]
 pub fn exercise_delete_bout(id: i64, ex: Exercises, app: AppHandle) -> Result<(), String> {
     done(&app, ex.with_store(|c, _| store::delete_bout(c, id)))
+}
+
+/// Newest entries and weekly totals, for one exercise or (`None`) all of them.
+#[tauri::command]
+pub fn exercise_history(
+    exercise_id: Option<i64>,
+    limit: u32,
+    ex: Exercises,
+) -> Result<History, String> {
+    ex.with_store(|c, now| store::history(c, exercise_id, limit, now))
+}
+
+/// Change a log entry, or add one if `id` is `None`.
+#[tauri::command]
+pub fn exercise_save_entry(
+    id: Option<i64>,
+    entry: EntryInput,
+    ex: Exercises,
+    app: AppHandle,
+) -> Result<(), String> {
+    done(&app, ex.with_store(|c, now| store::save_entry(c, id, &entry, now)))
 }
 
 /// Move the exercise file to another folder (`None` = default folder).

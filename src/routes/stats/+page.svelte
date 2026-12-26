@@ -19,15 +19,18 @@
   import { isMac } from '$lib/utils/platform';
   import type { UnlistenFn } from '@tauri-apps/api/event';
   import type { DetailedStats, HeatmapStats } from '$lib/types';
+  import ResizeHandles from '$lib/components/ResizeHandles.svelte';
+  import { rememberSize } from '$lib/utils/window';
   import * as m from '$paraglide/messages.js';
   import { info, error as logError } from '@tauri-apps/plugin-log';
 
   import ExerciseView from '$lib/components/stats/ExerciseView.svelte';
+  import HistoryView from '$lib/components/stats/HistoryView.svelte';
   import DailyView from '$lib/components/stats/DailyView.svelte';
   import WeeklyView from '$lib/components/stats/WeeklyView.svelte';
   import YearlyView from '$lib/components/stats/YearlyView.svelte';
 
-  type Tab = 'exercises' | 'today' | 'week' | 'alltime';
+  type Tab = 'exercises' | 'history' | 'today' | 'week' | 'alltime';
 
   let activeTab = $state<Tab>('exercises');
   let detailed = $state<DetailedStats | null>(null);
@@ -49,6 +52,8 @@
   function close() {
     getCurrentWebviewWindow().close();
   }
+
+  onMount(() => rememberSize('stats'));
 
   onMount(() => {
     const cleanups: UnlistenFn[] = [];
@@ -129,6 +134,8 @@
   });
 </script>
 
+<ResizeHandles />
+
 <div class="window">
   <!-- Titlebar -->
   <nav class="titlebar" class:macos={isMac} data-tauri-drag-region>
@@ -166,6 +173,9 @@
       class:active={activeTab === 'exercises'}
       onclick={() => switchTab('exercises')}>{m.exercise_tab()}</button
     >
+    <button class="tab" class:active={activeTab === 'history'} onclick={() => switchTab('history')}
+      >{m.history_tab()}</button
+    >
     <button class="tab" class:active={activeTab === 'today'} onclick={() => switchTab('today')}
       >{m.stats_tab_today()}</button
     >
@@ -181,6 +191,8 @@
   <div class="content">
     {#if activeTab === 'exercises'}
       <ExerciseView />
+    {:else if activeTab === 'history'}
+      <HistoryView />
     {:else if activeTab === 'today'}
       <DailyView today={detailed?.today ?? null} />
     {:else if activeTab === 'week'}

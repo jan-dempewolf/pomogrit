@@ -124,6 +124,7 @@ export interface ExerciseState {
   is_default_dir: boolean;
   exercise_id: number | null;
   name: string; // the running exercise, or the next one
+  weight_kg: number | null;
   number: number; // 1-based position in the sequence
   total: number;
   due: boolean; // a break has begun and its exercise is still to be done
@@ -134,12 +135,14 @@ export interface ExerciseState {
 export interface Exercise {
   id: number;
   name: string;
+  weight_kg: number | null;
 }
 
 export interface ExerciseWeekRow {
   exercise_id: number;
   name: string;
   archived: boolean;
+  weight_kg: number | null; // in use, or for past weeks the last one logged
   counts: number[]; // 7 entries, Monday first
 }
 
@@ -154,6 +157,7 @@ export interface ExerciseBout {
   id: number;
   time: string; // local "HH:MM"
   duration_secs: number;
+  weight_kg: number | null;
 }
 
 export interface ExerciseTotal {
@@ -161,4 +165,24 @@ export interface ExerciseTotal {
   name: string;
   count: number;
   total_secs: number;
+}
+
+/** Editable values of a log entry. */
+export interface ExerciseEntryInput {
+  exercise_id: number;
+  weight_kg: number | null;
+  date: string; // local "YYYY-MM-DD"
+  time: string; // local "HH:MM"
+  duration_secs: number;
+}
+
+export interface ExerciseLogEntry extends ExerciseEntryInput {
+  id: number;
+  name: string;
+}
+
+export interface ExerciseHistory {
+  total: number; // matching entries, which may exceed entries.length
+  entries: ExerciseLogEntry[]; // newest first
+  weeks: { monday: string; count: number; total_secs: number }[]; // last 12, oldest first
 }
